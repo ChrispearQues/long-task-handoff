@@ -38,6 +38,8 @@ user ──> chat-facing agent  ── short work (under ~2 min): answer in the 
 | `scripts/video_job_watch.py` | One-shot "what finished" reporter for cron |
 | `scripts/task_stage.py` | Staged protocol with resumable state |
 | `examples/cron-worker.md` | Copy-paste cron definition for the worker |
+| `install.sh` | Copy scripts into a workspace (with backup) and generate `worker-cron.json` |
+| `CHANGELOG.md` | What changed, per version |
 
 ## Quick start
 
@@ -77,6 +79,25 @@ Each one came from a production failure, not from documentation:
 - **Process isolation.** `video_job.py` starts with `setsid`, so renders survive session teardown, restarts, and disconnects.
 - **Cheap polling.** The worker runs with a small context most of the time, because the common tick returns `NO_JOB`.
 - **Failure is visible.** `failureAlert` plus `reap` mean a broken worker does not look identical to an idle one.
+
+## Delivery and retry
+
+The worker's announcement is text only, so the **attachment is sent by the
+channel-facing session** in a normal reply, not by the worker. After sending,
+record it:
+
+```bash
+python3 scripts/jobq.py delivered <id>          # marks "attachment actually sent"
+```
+
+Delivery is still best effort at the platform layer. For a hard receipt check,
+run the companion `qq-delivery-reliability` skill's `qq_delivery_check.py`
+after sending.
+
+Failed jobs retry automatically. `submit --max-retries N` (default `1`) sets the
+budget; `fail` requeues the job while `attempts <= max-retries`, then marks it
+`failed`. `reap` uses each job's own `max_min` (+2 min) as the timeout, so a
+short job that hangs is reclaimed quickly.
 
 ## Non-goals
 

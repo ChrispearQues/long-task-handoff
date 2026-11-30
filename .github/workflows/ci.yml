@@ -1,7 +1,7 @@
 name: ci
 on: [push, pull_request]
 jobs:
-  lint:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -10,6 +10,11 @@ jobs:
           python-version: "3.11"
       - name: Byte-compile
         run: python -m py_compile scripts/*.py
+      - name: Install ruff
+        run: pip install ruff
+      - name: Lint (real errors)
+        run: ruff check .
+
       - name: Queue smoke test
         run: |
           export JOBQ_STATE=/tmp/jobq.json JOBQ_ROOT=/tmp/jobs
@@ -17,3 +22,36 @@ jobs:
           python scripts/jobq.py next --worker ci | grep -q "^JOB "
           python scripts/jobq.py next --worker ci | grep -q NO_JOB
           python scripts/jobq.py list --all
+
+      - name: Atomic claim (20 racing workers, 1 job)
+        run: |
+          export JOBQ_STATE=/tmp/jq2.json JOBQ_ROOT=/tmp/jobs2
+          rm -f /tmp/claims
+          python scripts/jobq.py submit --title t --task t >/dev/null
+          for i in $(seq 1 20); do ( python scripts/jobq.py next --worker w$i | grep -q '^JOB ' && echo c >> /tmp/claims ) & done
+          wait
+          test "$(grep -c c /tmp/claims)" = "1"
+
+      - name: complete refuses a missing artifact
+        run: |
+          export JOBQ_STATE=/tmp/jq3.json JOBQ_ROOT=/tmp/jobs3
+          python scripts/jobq.py submit --title t --task t >/dev/null
+          ID=$(python scripts/jobq.py list | head -1 | awk '{print $1}')
+          python scripts/jobq.py next --worker ci >/dev/null
+          if python scripts/jobq.py complete "$ID" --result ok --file /tmp/definitely-missing; then
+            echo "should have refused"; exit 1
+          fi
+
+      - name: Video job smoke
+        run: |
+          export VIDEO_JOB_STATE=/tmp/vj.json VIDEO_JOB_SEEN=/tmp/vj_seen.json
+          python scripts/video_job.py start --name ci_sleep -- sleep 0.3
+          sleep 0.6
+          python scripts/video_job.py list | grep -q ci_sleep
+
+      - name: Task stage smoke
+        run: |
+          export TASK_STAGE_STATE=/tmp/ts.json
+          python scripts/task_stage.py start demo --stages "a|b"
+          python scripts/task_stage.py next | grep -q "阶段"
+          python scripts/task_stage.py status | grep -q demo

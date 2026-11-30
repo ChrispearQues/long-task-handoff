@@ -2,7 +2,8 @@
 """把重的视频渲染丢到后台守护进程，agent 只拿 job id，不占对话回合。
 
 用法:
-  video_job.py start --name <名字> -- <命令...>      # 后台启动（setsid，脱离会话）
+  video_job.py start --name <名字> [--owner ques|ques-support] -- <命令...>   # 后台启动（setsid，脱离会话）
+      --owner 决定由哪个 bot 的巡检播报完成消息（默认取 $VIDEO_JOB_OWNER，再默认 ques）
   video_job.py list                                  # 所有任务 + 状态/耗时
   video_job.py status <id>                           # 状态 + 末尾日志
   video_job.py log <id> [--lines 40]
@@ -39,7 +40,7 @@ def alive(pid):
         return False
 
 
-def start(name, cmd):
+def start(name, cmd, owner=None):
     os.makedirs(JOBDIR, exist_ok=True)
     jid = time.strftime('%H%M%S') + '-' + uuid.uuid4().hex[:4]
     logp = os.path.join(JOBDIR, jid + '.log')
@@ -47,7 +48,8 @@ def start(name, cmd):
         p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
                              start_new_session=True, close_fds=True, cwd=os.getcwd())
     d = load()
-    d[jid] = {'id': jid, 'name': name, 'cmd': cmd, 'pid': p.pid, 'log': logp,
+    owner = owner or os.environ.get('VIDEO_JOB_OWNER') or 'ques'
+    d[jid] = {'id': jid, 'name': name, 'owner': owner, 'cmd': cmd, 'pid': p.pid, 'log': logp,
               'started': datetime.now().isoformat(timespec='seconds'), 'status': 'running'}
     save(d)
     print(f'job {jid} started pid={p.pid}')
@@ -79,7 +81,7 @@ def cmd_list():
             el = human((t1 - t0).total_seconds())
         except Exception:
             pass
-        print(f"{j['id']}  {j['status']:<9} {el:>7}  {j['name']}")
+        print(f"{j['id']}  {j['status']:<9} {el:>7}  [{j.get('owner','ques')}] {j['name']}")
     return 0
 
 
@@ -146,7 +148,10 @@ def main():
         name = 'job'
         if '--name' in head:
             name = head[head.index('--name') + 1]
-        return start(name, cmd)
+        owner = None
+        if '--owner' in head:
+            owner = head[head.index('--owner') + 1]
+        return start(name, cmd, owner)
     if c == 'list': return cmd_list()
     if c == 'status' and len(a) > 1: return cmd_status(a[1])
     if c == 'log' and len(a) > 1:

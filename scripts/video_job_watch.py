@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
 """检查后台渲染任务有没有新完成的；只报一次。
 
-用法: video_job_watch.py [--json]
+用法: video_job_watch.py [--owner ques|ques-support]
+      --owner 只播报该 owner 的任务（默认 ques；未标 owner 的旧任务算 ques）
 退出码: 0 = 无新完成, 1 = 有新完成（stdout 为可播报文本）
 """
 import json, os, sys
-from datetime import datetime
 
 STATE = os.path.expanduser(os.environ.get('VIDEO_JOB_STATE', '~/.openclaw/state/video_jobs.json'))
-SEEN = os.path.expanduser(os.environ.get('VIDEO_JOB_SEEN', '~/.openclaw/state/video_jobs_reported.json'))
+OWNER = 'ques'
+_a = sys.argv[1:]
+if '--owner' in _a and _a.index('--owner') + 1 < len(_a):
+    OWNER = _a[_a.index('--owner') + 1]
+else:
+    OWNER = os.environ.get('VIDEO_JOB_OWNER', 'ques')
+_default_seen = '~/.openclaw/state/video_jobs_reported.json' if OWNER == 'ques' else f'~/.openclaw/state/video_jobs_reported_{OWNER}.json'
+SEEN = os.path.expanduser(os.environ.get('VIDEO_JOB_SEEN', _default_seen))
 
 
 def alive(pid):
@@ -29,6 +36,8 @@ def main():
         seen = {}
     new = []
     for jid, j in jobs.items():
+        if (j.get('owner') or 'ques') != OWNER:
+            continue
         if j.get('status') == 'running' and not alive(j.get('pid', 0)):
             j['status'] = 'finished'
         if j.get('status') in ('finished', 'killed') and jid not in seen:

@@ -13,11 +13,13 @@ Any task that will outlive a chat turn: video render, batch transcode, multi-doc
 
 Chat platforms tie *reply permission* to *the user's message*. On QQ, an inbound message allows 5 replies within 5 minutes. A turn that runs 10 minutes cannot deliver its answer, and the API still returns `200 OK`, so the failure is silent. Meanwhile the agent is blocked, so the user sees nothing at all.
 
-Three facts, each verified by experiment:
+Five production-verified facts:
 
 1. **The passive window is anchored to the user message.** The bot's own messages do not extend it. Sending "still working" at minute 4 spends one of the five replies and still dies at minute 5.
 2. **Isolated sessions deliver proactively.** A cron / isolated-session run is not bound by that window, so long work can finish and still report back.
 3. **One failing tool call suppresses the final message.** If any tool returns non-zero, the run is marked as an error and the assistant's reply is dropped. Every command in a background job must therefore be failure-tolerant (`|| true`, `mkdir -p`).
+4. **Proactive delivery cannot attach files.** Announcements carry text only; the attachment must be sent by the channel-facing session in a normal reply.
+5. **Worker narration reaches the user.** Every sentence an isolated worker emits is pushed to the chat. Emit nothing before the first tool call, and reply only with the final one-liner or `NO_REPLY`.
 
 ## Three lanes
 
@@ -38,8 +40,9 @@ jobq.py submit --title "Report on X" --task "Full instructions: goal, inputs, ou
 # worker side (cron, every N minutes, isolated session)
 jobq.py reap                       # mark stale running jobs
 jobq.py next --worker cron         # atomic claim, prints NO_JOB when empty
-jobq.py complete <id> --result "one-line conclusion" --file /path/to/artifact
-jobq.py fail <id> --error "reason"
+jobq.py complete <id> --result "one-line conclusion" --file /path/to/artifact  # refuses if the file is missing
+jobq.py fail <id> --error "reason"          # requeues until --max-retries is spent
+jobq.py delivered <id>                        # mark the attachment actually sent by the chat session
 jobq.py list --all
 jobq.py show <id>
 ```
@@ -72,6 +75,8 @@ task_stage.py status      # resume after a lost reply
 Keep each stage under 4 minutes, reply at the end of each stage, and ask the user for one short acknowledgement. That acknowledgement opens a fresh passive window. The state file means a dropped reply costs one `status` call rather than a restart.
 
 ## Install
+
+Fast path: `./install.sh [target-scripts-dir] --channel qqbot --to <chat-target>` copies the scripts (with backup) and writes a ready `worker-cron.json`.
 
 1. Copy `scripts/*.py` into your workspace `scripts/` and `chmod +x`.
 2. Add a cron worker: see `examples/cron-worker.md`. It runs in an isolated session, picks one job per tick, and announces completion.
